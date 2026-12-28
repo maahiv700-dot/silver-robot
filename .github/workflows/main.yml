@@ -25,19 +25,30 @@ jobs:
 
       - name: Unzip if zip uploaded
         run: |
-          set -e
-          if [ -f xevra-smp-1.21.11-overlay-ready.zip ]; then
-            unzip -o xevra-smp-1.21.11-overlay-ready.zip -d .
+          set -euo pipefail
+          ls -la
+          ZIP_FOUND=$(ls xevra-smp-1.21.11-overlay-ready*.zip 2>/dev/null | tail -n 1 || true)
+          if [ -n "$ZIP_FOUND" ]; then
+            echo "Unzipping: $ZIP_FOUND"
+            unzip -o "$ZIP_FOUND" -d .
           fi
           test -f src/main/java/com/xevrasmp/XevraSmpClient.java
-          API_VER=$(curl -fsSL https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -oE '<version>[^<]+\+1\.21\.11</version>' | sed -E 's/<[^>]+>//g' | tail -n 1)
-          test -n "$API_VER"
-          echo "Resolved Fabric API: $API_VER"
-          sed -i "s/^fabric_version=.*/fabric_version=$API_VER/" gradle.properties
+
+          API_VER=$(curl -fsSL https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml \
+            | grep -oE '<version>[^<]+\+1\.21\.11</version>' \
+            | sed -E 's/<[^>]+>//g' \
+            | tail -n 1 || true)
+          if [ -n "$API_VER" ]; then
+            echo "Resolved Fabric API: $API_VER"
+            sed -i "s/^fabric_version=.*/fabric_version=$API_VER/" gradle.properties
+          else
+            echo "Using fallback fabric_version from gradle.properties"
+          fi
+          grep '^fabric_version=' gradle.properties
 
       - name: Build Fabric 1.21.11 JAR
         run: |
-          set -e
+          set -euo pipefail
           rm -rf build/libs/*
           if [ ! -f ./gradlew ]; then
             gradle wrapper --gradle-version 8.14 --no-daemon
@@ -47,7 +58,7 @@ jobs:
 
       - name: Verify compiled classes inside JAR
         run: |
-          set -e
+          set -euo pipefail
           ls -la build/libs/
           JAR_FILE=$(ls build/libs/*.jar | grep -v -- '-sources\.jar' | grep -v -- '-dev\.jar' | head -n 1)
           test -n "$JAR_FILE"
