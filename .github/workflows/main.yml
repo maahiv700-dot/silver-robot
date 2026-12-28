@@ -1,0 +1,65 @@
+name: Build Xevra SMP 1.21.11 JAR
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.14
+
+      - name: Unzip if zip uploaded
+        run: |
+          set -e
+          if [ -f xevra-smp-1.21.11-overlay-ready.zip ]; then
+            unzip -o xevra-smp-1.21.11-overlay-ready.zip -d .
+          fi
+          test -f src/main/java/com/xevrasmp/XevraSmpClient.java
+          API_VER=$(curl -fsSL https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml | grep -oE '<version>[^<]+\+1\.21\.11</version>' | sed -E 's/<[^>]+>//g' | tail -n 1)
+          test -n "$API_VER"
+          echo "Resolved Fabric API: $API_VER"
+          sed -i "s/^fabric_version=.*/fabric_version=$API_VER/" gradle.properties
+
+      - name: Build Fabric 1.21.11 JAR
+        run: |
+          set -e
+          rm -rf build/libs/*
+          if [ ! -f ./gradlew ]; then
+            gradle wrapper --gradle-version 8.14 --no-daemon
+          fi
+          chmod +x ./gradlew
+          ./gradlew clean build --no-daemon --stacktrace
+
+      - name: Verify compiled classes inside JAR
+        run: |
+          set -e
+          ls -la build/libs/
+          JAR_FILE=$(ls build/libs/*.jar | grep -v -- '-sources\.jar' | grep -v -- '-dev\.jar' | head -n 1)
+          test -n "$JAR_FILE"
+          echo "Verifying JAR: $JAR_FILE"
+          unzip -l "$JAR_FILE" | grep -E 'com/xevrasmp/XevraSmpClient\.class|com/xevrasmp/render/WorldOverlayRenderer\.class|fabric\.mod\.json'
+
+      - name: Upload JAR artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: xevra-smp-1.21.11-jar
+          path: |
+            build/libs/*.jar
+            !build/libs/*-sources.jar
+            !build/libs/*-dev.jar
+          if-no-files-found: error
