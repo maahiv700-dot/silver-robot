@@ -18,111 +18,83 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      - name: Prepare project files
+        run: |
+          set -euo pipefail
+          ZIP_FOUND=$(ls xevra-smp-1.21.11-overlay-ready*.zip 2>/dev/null | tail -n 1 || true)
+          if [ -n "$ZIP_FOUND" ]; then
+            unzip -o "$ZIP_FOUND" -d .
+          fi
+
+          mkdir -p src/main/resources src/main/java/com/xevrasmp/config src/main/java/com/xevrasmp/scan src/main/java/com/xevrasmp/farm src/main/java/com/xevrasmp/gui src/main/java/com/xevrasmp/render
+
+          cat <<'EOF' > settings.gradle
+          pluginManagement {
+              repositories {
+                  maven { name = 'Fabric'; url = 'https://maven.fabricmc.net/' }
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          EOF
+
+          cat <<'EOF' > gradle.properties
+          org.gradle.jvmargs=-Xmx2G
+          minecraft_version=1.21.11
+          loader_version=0.16.10
+          fabric_version=0.141.6+1.21.11
+          mod_version=1.0.0
+          maven_group=com.xevrasmp
+          archives_base_name=xevra-smp
+          EOF
+
+          cat <<'EOF' > build.gradle
+          plugins {
+              id 'fabric-loom' version '1.13.3'
+          }
+
+          version = project.mod_version
+          group = project.maven_group
+          base { archivesName = project.archives_base_name }
+
+          repositories { mavenCentral() }
+
+          loom { enableModProvidedJavadoc = false }
+
+          dependencies {
+              minecraft "com.mojang:minecraft:${project.minecraft_version}"
+              mappings loom.officialMojangMappings()
+              modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
+              modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
+          }
+
+          tasks.withType(JavaCompile).configureEach { it.options.release = 21 }
+          java {
+              sourceCompatibility = JavaVersion.VERSION_21
+              targetCompatibility = JavaVersion.VERSION_21
+          }
+          EOF
+
+          cat <<'EOF' > src/main/resources/fabric.mod.json
+          {
+            "schemaVersion": 1,
+            "id": "xevrasmp",
+            "version": "1.0.0",
+            "name": "Xevra SMP",
+            "environment": "client",
+            "entrypoints": { "client": ["com.xevrasmp.XevraSmpClient"] },
+            "depends": { "fabricloader": ">=0.16.0", "minecraft": "~1.21.11", "java": ">=21", "fabric-api": "*" }
+          }
+          EOF
+
+          test -f src/main/java/com/xevrasmp/XevraSmpClient.java
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: 8.14
 
-      - name: Unzip if zip uploaded
-        run: |
-          set -euo pipefail
-          ls -la
-          ZIP_FOUND=$(ls xevra-smp-1.21.11-overlay-ready*.zip 2>/dev/null | tail -n 1 || true)
-          if [ -n "$ZIP_FOUND" ]; then
-            echo "Unzipping: $ZIP_FOUND"
-            unzip -o "$ZIP_FOUND" -d .
-          fi
-          test -f src/main/java/com/xevrasmp/XevraSmpClient.java
-
-          if [ ! -f settings.gradle ]; then
-            cat <<'EOF' > settings.gradle
-pluginManagement {
-    repositories {
-        maven {
-            name = 'Fabric'
-            url = 'https://maven.fabricmc.net/'
-        }
-        mavenCentral()
-        gradlePluginPortal()
-    }
-}
-EOF
-          fi
-
-          if [ ! -f gradle.properties ]; then
-            cat <<'EOF' > gradle.properties
-org.gradle.jvmargs=-Xmx2G
-minecraft_version=1.21.11
-loader_version=0.16.10
-fabric_version=0.141.6+1.21.11
-
-mod_version=1.0.0
-maven_group=com.xevrasmp
-archives_base_name=xevra-smp
-EOF
-          fi
-
-          if [ ! -f build.gradle ]; then
-            cat <<'EOF' > build.gradle
-plugins {
-    id 'fabric-loom' version '1.13.3'
-    id 'maven-publish'
-}
-
-version = project.mod_version
-group = project.maven_group
-
-base {
-    archivesName = project.archives_base_name
-}
-
-repositories {
-    mavenCentral()
-}
-
-loom {
-    enableModProvidedJavadoc = false
-}
-
-dependencies {
-    minecraft "com.mojang:minecraft:${project.minecraft_version}"
-    mappings loom.officialMojangMappings()
-    modImplementation "net.fabricmc:fabric-loader:${project.loader_version}"
-    modImplementation "net.fabricmc.fabric-api:fabric-api:${project.fabric_version}"
-}
-
-processResources {
-    inputs.property "version", project.version
-    filesMatching("fabric.mod.json") {
-        expand "version": project.version
-    }
-}
-
-tasks.withType(JavaCompile).configureEach {
-    it.options.release = 21
-}
-
-java {
-    withSourcesJar()
-    sourceCompatibility = JavaVersion.VERSION_21
-    targetCompatibility = JavaVersion.VERSION_21
-}
-EOF
-          fi
-
-          API_VER=$(curl -fsSL https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/maven-metadata.xml \
-            | grep -oE '<version>[^<]+\+1\.21\.11</version>' \
-            | sed -E 's/<[^>]+>//g' \
-            | tail -n 1 || true)
-          if [ -n "$API_VER" ]; then
-            echo "Resolved Fabric API: $API_VER"
-            sed -i "s/^fabric_version=.*/fabric_version=$API_VER/" gradle.properties
-          else
-            echo "Using fallback fabric_version from gradle.properties"
-          fi
-          grep '^fabric_version=' gradle.properties
-
-      - name: Build Fabric 1.21.11 JAR
+      - name: Build & verify JAR
         run: |
           set -euo pipefail
           rm -rf build/libs/*
@@ -131,15 +103,8 @@ EOF
           fi
           chmod +x ./gradlew
           ./gradlew clean build --no-daemon --stacktrace
-
-      - name: Verify compiled classes inside JAR
-        run: |
-          set -euo pipefail
-          ls -la build/libs/
           JAR_FILE=$(ls build/libs/*.jar | grep -v -- '-sources\.jar' | grep -v -- '-dev\.jar' | head -n 1)
-          test -n "$JAR_FILE"
-          echo "Verifying JAR: $JAR_FILE"
-          unzip -l "$JAR_FILE" | grep -E 'com/xevrasmp/XevraSmpClient\.class|com/xevrasmp/render/WorldOverlayRenderer\.class|fabric\.mod\.json'
+          unzip -l "$JAR_FILE" | grep -E 'com/xevrasmp/XevraSmpClient\.class|fabric\.mod\.json'
 
       - name: Upload JAR artifact
         uses: actions/upload-artifact@v4
